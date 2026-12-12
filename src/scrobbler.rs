@@ -179,6 +179,42 @@ impl Scrobbler {
         Ok(self.client.send_now_playing(&params)?)
     }
 
+    /// Removes the currently authenticated user's "now playing" track.
+    ///
+    /// A track set with [`Scrobbler::now_playing`] otherwise stays on the user's profile as the 'now listening'
+    /// track until Last.fm expires it, even if the user pauses or stops listening. Clients can call this method when
+    /// playback pauses or stops, then call [`Scrobbler::now_playing`] again when it resumes.
+    ///
+    /// # Usage
+    /// ```ignore
+    /// let scrobbler = Scrobbler::new(...);
+    /// // Scrobbler authentication ...
+    /// let now_playing_track = Scrobble::new("Example Artist", "Example Track", "Example Album");
+    /// scrobbler.now_playing(&now_playing_track)?;
+    /// // Playback is paused ...
+    /// match scrobbler.remove_now_playing() {
+    ///     Ok(_) => println!("Remove now playing succeeded!"),
+    ///     Err(err) => println!("Remove now playing failed: {}", err)
+    /// };
+    /// ```
+    ///
+    /// # Errors
+    /// Returns an error if the [`Scrobbler`] is not authenticated, if the request fails, or if Last.fm responds with
+    /// an error.
+    ///
+    /// # Last.fm API Documentation
+    /// This method uses the `track.removeNowPlaying` API method, which is not in Last.fm's public API documentation.
+    /// Last.fm's own client library, [liblastfm](https://github.com/lastfm/liblastfm), uses it to remove the now
+    /// playing track. Since it is undocumented, Last.fm could change or remove it without notice.
+    ///
+    /// [`Scrobbler`]: struct.Scrobbler.html
+    /// [`Scrobbler::now_playing`]: struct.Scrobbler.html#method.now_playing
+    pub fn remove_now_playing(&self) -> Result<()> {
+        self.client.send_remove_now_playing()?;
+
+        Ok(())
+    }
+
     /// Registers a scrobble (play) of the given [`Scrobble`]/track.
     ///
     /// # Usage
@@ -420,6 +456,27 @@ mod tests {
             .create();
 
         let resp = scrobbler.now_playing(&scrobble);
+        assert!(resp.is_ok());
+    }
+
+    #[test]
+    fn check_scrobbler_remove_now_playing() {
+        let mut scrobbler = Scrobbler::new("api_key", "api_secret");
+
+        let resp = scrobbler.remove_now_playing();
+        assert!(resp.is_err());
+
+        scrobbler.authenticate_with_session_key("session_key");
+
+        let _m = mock("POST", mockito::Matcher::Any)
+            .match_body(mockito::Matcher::UrlEncoded(
+                "method".into(),
+                "track.removeNowPlaying".into(),
+            ))
+            .with_body("{}")
+            .create();
+
+        let resp = scrobbler.remove_now_playing();
         assert!(resp.is_ok());
     }
 

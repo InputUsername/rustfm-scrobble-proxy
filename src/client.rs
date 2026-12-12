@@ -14,6 +14,7 @@ pub enum ApiOperation {
     AuthWebSession,
     AuthMobileSession,
     NowPlaying,
+    RemoveNowPlaying,
     Scrobble,
 }
 
@@ -23,6 +24,7 @@ impl fmt::Display for ApiOperation {
             Self::AuthWebSession => "auth.getSession",
             Self::AuthMobileSession => "auth.getMobileSession",
             Self::NowPlaying => "track.updateNowPlaying",
+            Self::RemoveNowPlaying => "track.removeNowPlaying",
             Self::Scrobble => "track.scrobble",
         };
         write!(f, "{}", str)
@@ -106,6 +108,24 @@ impl LastFm {
             .map_err(|msg| format!("Now playing request failed: {}", msg))?;
 
         Ok(decoded.nowplaying)
+    }
+
+    pub fn send_remove_now_playing(&self) -> Result<(), String> {
+        let body = self
+            .send_authenticated_request(&ApiOperation::RemoveNowPlaying, &HashMap::new())
+            .map_err(|msg| format!("Remove now playing request failed: {}", msg))?;
+
+        // track.removeNowPlaying is undocumented so there is no known success response to decode
+        let response: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+        if let Some(error) = response.get("error") {
+            let message = response["message"].as_str().unwrap_or_default();
+            return Err(format!(
+                "Remove now playing request failed: Last.fm error {}: {}",
+                error, message
+            ));
+        }
+
+        Ok(())
     }
 
     pub fn send_scrobble(
@@ -362,6 +382,50 @@ mod tests {
 
         let resp = client.send_now_playing(&params);
         assert!(resp.is_ok());
+    }
+
+    #[test]
+    fn check_send_remove_now_playing() {
+        let mut client = LastFm::new("key", "secret");
+
+        let resp = client.send_remove_now_playing();
+        assert!(resp.is_err());
+
+        client.auth.set_session_key("SeshKey");
+
+        {
+            let _m = mock("POST", mockito::Matcher::Any)
+                .match_body(mockito::Matcher::AllOf(vec![
+                    mockito::Matcher::UrlEncoded("method".into(), "track.removeNowPlaying".into()),
+                    mockito::Matcher::UrlEncoded("api_key".into(), "key".into()),
+                    mockito::Matcher::UrlEncoded("sk".into(), "SeshKey".into()),
+                ]))
+                .with_body("{}")
+                .create();
+
+            let resp = client.send_remove_now_playing();
+            assert!(resp.is_ok());
+        }
+
+        {
+            let _m = mock("POST", mockito::Matcher::Any)
+                .with_status(403)
+                .with_body(r#"{ "error": 9, "message": "Invalid session key - Please re-authenticate" }"#)
+                .create();
+
+            let resp = client.send_remove_now_playing();
+            assert!(resp.is_err());
+        }
+
+        // Last.fm errors are reported even with a success status
+        {
+            let _m = mock("POST", mockito::Matcher::Any)
+                .with_body(r#"{ "error": 9, "message": "Invalid session key - Please re-authenticate" }"#)
+                .create();
+
+            let resp = client.send_remove_now_playing();
+            assert!(resp.is_err());
+        }
     }
 
     #[test]
